@@ -52,7 +52,7 @@
     "README.md"
   ],
   "scripts": {
-    "build": "NODE_OPTIONS=--max-old-space-size=6144 tsc --build && bun ../../scripts/fix-node-esm-imports.ts dist",
+    "build": "NODE_OPTIONS=--max-old-space-size=6144 tsc --build $PASCAL_TSC_FLAGS && bun ../../scripts/fix-node-esm-imports.ts dist",
     "dev": "tsc --build --watch",
     "test": "bun test --timeout 120000 --parallel=4",
     "test:serial": "bun test --timeout 120000",

@@ -121,6 +121,7 @@ export function RoomEditor({
     useScene.getState().unloadScene()
     applySceneGraphToEditor(initialScene)
     const viewer = useViewer.getState()
+    viewer.setProjectId(meta.id)
     viewer.resetSelection()
     viewer.setCameraMode('perspective')
     viewer.setWallMode('up')
@@ -134,8 +135,9 @@ export function RoomEditor({
       for (const stop of stops) stop?.()
       spatialGridManager.clear()
       useScene.getState().unloadScene()
+      viewer.setProjectId(null)
     }
-  }, [initialScene, beginSceneLoad, completeSceneLoad])
+  }, [meta.id, initialScene, beginSceneLoad, completeSceneLoad])
 
   useEffect(() => {
     if (!message) return

@@ -104,6 +104,19 @@ How it is protected, by `apps/editor/lib/self-host-auth.ts`:
   To open a dev server to another device on your LAN, set `PASCAL_ADMIN_PASSWORD` in
   `.env.local` and run `bun run dev -H 0.0.0.0` in `apps/editor`.
 
+**Vercel.** The disk of a Vercel function does not last, so there the editor keeps scenes,
+artifacts, thumbnails and shares in Postgres.
+
+1. Import the repository and set **Root Directory** to `apps/editor`; `vercel.json` there holds
+   the install and build commands. They skip the type check (`PASCAL_TSC_FLAGS=--noCheck`),
+   which needs more memory than a small build machine has.
+2. Set `PASCAL_ADMIN_PASSWORD` in the project's environment variables.
+3. Connect a Postgres database (Neon or Supabase) under **Storage**. It sets `DATABASE_URL` or
+   `POSTGRES_URL`; the editor makes its own tables, in a schema named `pascal`. Redeploy.
+
+Another host can do the same with `PASCAL_POSTGRES_URL`. Only the current version of each scene
+is kept, and an agent's live edits (`/api/scenes/<id>/events`) are not streamed.
+
 Nothing is fixed at build time: `PASCAL_PUBLIC_URL` and the port are read when a request
 comes in, so one image serves any domain. `/api/health` answers without a session.
 
