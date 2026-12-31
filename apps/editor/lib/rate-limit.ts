@@ -11,9 +11,13 @@ import { isIPv4, isIPv6 } from 'node:net'
 
 const MAX_TRUSTED_PROXY_HOPS = 16
 
-/** `PASCAL_TRUSTED_PROXY_HOPS` as a whole number of hops; 0 when unset or invalid. */
+/**
+ * `PASCAL_TRUSTED_PROXY_HOPS` as a whole number of hops; 0 when unset or invalid. Vercel replaces
+ * a client-sent `X-Forwarded-For` with the client's address, which is one hop.
+ */
 export function trustedProxyHops(env: NodeJS.ProcessEnv = process.env): number {
   const raw = env.PASCAL_TRUSTED_PROXY_HOPS?.trim()
+  if (!raw && env.VERCEL) return 1
   if (!raw || !/^\d+$/.test(raw)) return 0
   const hops = Number.parseInt(raw, 10)
   return hops <= MAX_TRUSTED_PROXY_HOPS ? hops : 0

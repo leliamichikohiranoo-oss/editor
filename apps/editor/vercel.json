@@ -1,0 +1,6 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "installCommand": "npx -y bun@1.5.0 install --frozen-lockfile",
+  "buildCommand": "npx -y bun@1.5.0 x turbo run build --filter=editor"
+}

@@ -1,37 +1,22 @@
-import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
-import { resolveDefaultDatabasePath } from '@pascal-app/mcp/storage'
+import { diskFile, storedFiles } from './stored-files'
 
-export function thumbnailFile(id: string): string {
+function thumbnailName(id: string): string {
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw new Error('Invalid scene id')
-  return join(dirname(resolveDefaultDatabasePath()), 'thumbnails', `${id}.webp`)
+  return `${id}.webp`
 }
 
-export async function writeSceneThumbnail(id: string, bytes: Uint8Array): Promise<void> {
-  const file = thumbnailFile(id)
-  await mkdir(dirname(file), { recursive: true })
-  await writeFile(file, bytes)
-}
+export const thumbnailFile = (id: string): string => diskFile('thumbnails', thumbnailName(id))
 
-export async function readSceneThumbnail(id: string): Promise<Uint8Array | null> {
-  try {
-    return await readFile(thumbnailFile(id))
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw error
-  }
-}
+export const writeSceneThumbnail = (id: string, bytes: Uint8Array): Promise<void> =>
+  storedFiles().write('thumbnails', thumbnailName(id), bytes)
+
+export const readSceneThumbnail = (id: string): Promise<Uint8Array | null> =>
+  storedFiles().read('thumbnails', thumbnailName(id))
 
 export async function sceneThumbnailUrl(id: string): Promise<string | null> {
-  try {
-    const { mtimeMs } = await stat(thumbnailFile(id))
-    return `/api/scenes/${id}/thumbnail?t=${mtimeMs}`
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw error
-  }
+  const stamp = await storedFiles().stamp('thumbnails', thumbnailName(id))
+  return stamp && `/api/scenes/${id}/thumbnail?t=${stamp}`
 }
 
-export async function deleteSceneThumbnail(id: string): Promise<void> {
-  await rm(thumbnailFile(id), { force: true })
-}
+export const deleteSceneThumbnail = (id: string): Promise<void> =>
+  storedFiles().remove('thumbnails', thumbnailName(id))
