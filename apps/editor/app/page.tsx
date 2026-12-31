@@ -2,6 +2,7 @@ import { Settings } from 'lucide-react'
 import Link from 'next/link'
 import { NewRoomButton } from '@/components/room/new-room'
 import { RoomCard, type RoomSummary } from '@/components/room/room-card'
+import { StorageProblem } from '@/components/room/storage-problem'
 import { getSceneOperations } from '@/lib/scene-store-server'
 import { sceneThumbnailUrl } from '@/lib/scene-thumbnails'
 import '@/components/room/room.css'
@@ -25,7 +26,13 @@ async function fetchRooms(): Promise<RoomSummary[]> {
 }
 
 export default async function HomePage() {
-  const rooms = await fetchRooms()
+  let rooms: RoomSummary[]
+  try {
+    rooms = await fetchRooms()
+  } catch (error) {
+    console.error('[rooms] storage failed', error)
+    return <StorageProblem error={error} />
+  }
   return (
     <div className="room-ui room-page">
       <header className="room-page-head">

@@ -3,18 +3,31 @@ import postgres from 'postgres'
 
 export type PostgresClient = postgres.Sql
 
+export class PostgresNotConnectedError extends Error {
+  constructor() {
+    super('Connect a Postgres database to this Vercel project, then redeploy.')
+    this.name = 'PostgresNotConnectedError'
+  }
+}
+
 /**
  * The database a hosted editor keeps everything in, or null to use the local disk.
  *
  * `PASCAL_POSTGRES_URL` always counts. The general names a database add-on sets count on Vercel
- * alone, where the disk does not last; elsewhere they may belong to another program.
+ * alone, where the disk does not last; elsewhere they may belong to another program. Vercel puts
+ * the prefix chosen when a database is connected before them (`STORAGE_DATABASE_URL`).
  */
 export function postgresUrl(env: NodeJS.ProcessEnv = process.env): string | null {
   if (env.PASCAL_POSTGRES_URL) return env.PASCAL_POSTGRES_URL
   if (!env.VERCEL) return null
-  const url = env.POSTGRES_URL || env.DATABASE_URL
-  if (!url) throw new Error('Connect a Postgres database to this Vercel project, then redeploy.')
-  return url
+  const prefixed = Object.keys(env)
+    .filter((name) => /_(POSTGRES|DATABASE)_URL$/.test(name))
+    .sort()
+  for (const name of ['POSTGRES_URL', 'DATABASE_URL', ...prefixed]) {
+    const url = env[name]
+    if (url && /^postgres(ql)?:\/\//.test(url)) return url
+  }
+  throw new PostgresNotConnectedError()
 }
 
 // A schema of its own: Supabase serves the tables of `public` to anyone with its public key.

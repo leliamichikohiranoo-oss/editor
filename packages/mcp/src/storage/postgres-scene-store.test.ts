@@ -12,6 +12,9 @@ test('a database add-on counts on Vercel alone, unless named for Pascal', () => 
   const env = (vars: Record<string, string>) => vars as unknown as NodeJS.ProcessEnv
   expect(postgresUrl(env({ DATABASE_URL: 'postgres://other' }))).toBeNull()
   expect(postgresUrl(env({ VERCEL: '1', DATABASE_URL: 'postgres://a' }))).toBe('postgres://a')
+  expect(postgresUrl(env({ VERCEL: '1', STORAGE_DATABASE_URL: 'postgres://c' }))).toBe(
+    'postgres://c',
+  )
   expect(postgresUrl(env({ PASCAL_POSTGRES_URL: 'postgres://b' }))).toBe('postgres://b')
   expect(() => postgresUrl(env({ VERCEL: '1' }))).toThrow('Connect a Postgres database')
 })
