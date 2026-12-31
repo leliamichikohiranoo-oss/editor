@@ -1,4 +1,11 @@
 export type TapOptions = { maxTravelPx?: number; maxDurationMs?: number }
+type TrackOptions = TapOptions & {
+  /**
+   * Only lets a finger's tap through where the camera took the touch for a drag, and leaves every
+   * other click to the legacy rules.
+   */
+  touchOnly?: boolean
+}
 
 type PointerSample = {
   pointerId: number
@@ -7,6 +14,7 @@ type PointerSample = {
   clientY: number
   timeStamp: number
   isPrimary?: boolean
+  pointerType?: string
 }
 
 type Gesture = {
@@ -71,7 +79,7 @@ export function createPointerGestureTracker(options: TapOptions) {
   }
 }
 
-let active: ReturnType<typeof createPointerGestureTracker> | undefined
+let active: { allowsClick: () => boolean | undefined } | undefined
 
 /** Undefined means the host has opted into the legacy dispatch rules. */
 export function tapAllowsClick(): boolean | undefined {
@@ -83,13 +91,18 @@ export function selectionClickAllowed(cameraDragging: boolean, inputDragging: bo
 }
 
 /** Capture precedes both R3F pointer-up synthesis and camera-controls' pointer handlers. */
-export function trackPointerGestures(canvas: HTMLElement, options: TapOptions): () => void {
+export function trackPointerGestures(canvas: HTMLElement, options: TrackOptions): () => void {
   const tracker = createPointerGestureTracker(options)
-  active = tracker
+  const verdict = options.touchOnly
+    ? { allowsClick: () => tracker.allowsClick() || undefined }
+    : tracker
+  active = verdict
   const win = canvas.ownerDocument.defaultView!
   const doc = canvas.ownerDocument
   const down = (event: PointerEvent) => {
-    if (event.target === canvas || canvas.contains(event.target as Node)) tracker.down(event)
+    const ours = !options.touchOnly || event.pointerType === 'touch'
+    if (ours && (event.target === canvas || canvas.contains(event.target as Node)))
+      tracker.down(event)
     else tracker.cancel()
   }
   const move = (event: PointerEvent) => tracker.move(event)
@@ -111,6 +124,6 @@ export function trackPointerGestures(canvas: HTMLElement, options: TapOptions): 
     win.removeEventListener('pointercancel', cancel, true)
     win.removeEventListener('blur', cancel)
     doc.removeEventListener('visibilitychange', visibility)
-    if (active === tracker) active = undefined
+    if (active === verdict) active = undefined
   }
 }

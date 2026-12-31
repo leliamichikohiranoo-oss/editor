@@ -1,6 +1,7 @@
 'use client'
 
-import { type ReactNode, useEffect, useState } from 'react'
+import { ChevronDown } from 'lucide-react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { type LengthUnit, parseLength, toDisplay } from '@/lib/room/units'
 
 export type CardColour = 'yellow' | 'orange' | 'purple' | 'green' | 'sky' | 'pink'
@@ -107,5 +108,118 @@ export function IconButton({
     >
       {children}
     </button>
+  )
+}
+
+/**
+ * The browser's own `change` is not enough: showing the value while it moves can make the browser
+ * think nothing changed since.
+ */
+const LET_GO = ['change', 'pointerup', 'touchend', 'touchcancel', 'keyup', 'blur']
+
+/** Follows the finger as it moves; `done` tells the last value, which is the edit. */
+export function Slider({
+  label,
+  shown,
+  value,
+  min,
+  max,
+  step,
+  onChange,
+}: {
+  label: string
+  /** The value as a person reads it. */
+  shown: string
+  value: number
+  min: number
+  max: number
+  step: number
+  onChange: (value: number, done: boolean) => void
+}) {
+  const input = useRef<HTMLInputElement>(null)
+  const moving = useRef<number | null>(null)
+  const latest = useRef(onChange)
+  latest.current = onChange
+  useEffect(() => {
+    const finish = () => {
+      if (moving.current === null) return
+      latest.current(moving.current, true)
+      moving.current = null
+    }
+    const element = input.current
+    for (const event of LET_GO) element?.addEventListener(event, finish)
+    return () => {
+      for (const event of LET_GO) element?.removeEventListener(event, finish)
+      finish()
+    }
+  }, [])
+  return (
+    <label className="slider">
+      <span>
+        {label} <output>{shown}</output>
+      </span>
+      <input
+        aria-valuetext={shown}
+        max={max}
+        min={min}
+        onChange={(event) => {
+          moving.current = event.target.valueAsNumber
+          onChange(moving.current, false)
+        }}
+        ref={input}
+        step={step}
+        style={{ '--at': `${((value - min) / (max - min)) * 100}%` } as React.CSSProperties}
+        type="range"
+        value={value}
+      />
+    </label>
+  )
+}
+
+export function Switch({
+  label,
+  on,
+  onChange,
+}: {
+  label: string
+  on: boolean
+  onChange: (on: boolean) => void
+}) {
+  return (
+    <label className="switch">
+      {label}
+      <input
+        checked={on}
+        onChange={(event) => onChange(event.target.checked)}
+        aria-checked={on}
+        role="switch"
+        type="checkbox"
+      />
+    </label>
+  )
+}
+
+/** A row that opens to show what is under it. */
+export function Fold({
+  label,
+  value,
+  swatch,
+  children,
+}: {
+  label: string
+  value?: string
+  swatch?: string
+  children: ReactNode
+}) {
+  return (
+    <details className="fold" name="room-settings">
+      <summary>
+        <span>{label}</span>
+        {swatch && <i aria-hidden className="dot" style={{ background: swatch }} />}
+        {value && <em>{value}</em>}
+        <ChevronDown aria-hidden size={18} strokeWidth={2.4} />
+      </summary>
+      <div className="fold-body">{children}</div>
+    </details>
   )
 }

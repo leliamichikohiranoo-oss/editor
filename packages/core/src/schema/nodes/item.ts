@@ -72,6 +72,8 @@ const lightEffectSchema = z.object({
   spot: LightSpot.optional(),
   shadows: z.boolean().optional(),
   glow: LightGlow.optional(),
+  // How far from the light, in metres, the item itself shines with it: a shade, a neon tube.
+  bodyGlow: z.number().positive().optional(),
 })
 
 const effectSchema = z.discriminatedUnion('kind', [animationEffectSchema, lightEffectSchema])

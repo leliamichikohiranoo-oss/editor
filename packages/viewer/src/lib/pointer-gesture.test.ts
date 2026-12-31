@@ -61,6 +61,29 @@ function pointerSource() {
   return { win, doc, canvas, send }
 }
 
+test('a touch-only tracker lets a tap through a camera drag and leaves the rest alone', () => {
+  const source = pointerSource()
+  const stop = trackPointerGestures(source.canvas as never, { touchOnly: true })
+  const press = (pointerType: string, travel: number) => {
+    source.send('pointerdown', { ...sample(), pointerType })
+    source.send('pointermove', { ...sample(travel), pointerType })
+    source.send('pointerup', { ...sample(travel), pointerType })
+  }
+  try {
+    press('touch', 3)
+    expect(selectionClickAllowed(true, false)).toBe(true)
+    expect(selectionClickAllowed(true, true)).toBe(false)
+    press('touch', 40)
+    expect(selectionClickAllowed(true, false)).toBe(false)
+    expect(selectionClickAllowed(false, false)).toBe(true)
+    press('mouse', 0)
+    expect(selectionClickAllowed(true, false)).toBe(false)
+    expect(selectionClickAllowed(false, false)).toBe(true)
+  } finally {
+    stop()
+  }
+})
+
 test('live click synthesis and empty-space deselect share the tap result; legacy dispatch is identical', () => {
   const previous = useViewer.getState()
   const source = pointerSource()

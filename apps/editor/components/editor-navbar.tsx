@@ -2,7 +2,7 @@
 
 import { usePascalI18n } from '@pascal-app/core'
 import { useEditor } from '@pascal-app/editor'
-import { Eye, Pencil, Share2 } from 'lucide-react'
+import { ArrowLeft, Eye, Pencil, Share2 } from 'lucide-react'
 import Link from 'next/link'
 import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { PascalMark } from './app-shell'
@@ -61,6 +61,14 @@ export function EditorNavbar({ sceneId, name, onRename }: EditorNavbarProps) {
   return (
     <nav className="flex h-12 shrink-0 items-center gap-2 border-border/30 border-b bg-sidebar px-2 lg:px-3">
       <div className="flex min-w-0 items-center gap-1.5 lg:gap-2">
+        {/* A full page load: the two editors keep the scene in the same place. */}
+        <a
+          className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-white px-3 font-semibold text-black text-sm"
+          href={`/project/${sceneId}`}
+        >
+          <ArrowLeft aria-hidden className="h-4 w-4" />
+          {i18n._({ id: 'app.editorNavbar.simpleEditor', message: 'Room designer' })}
+        </a>
         <Link
           aria-label={i18n._({ id: 'app.editorNavbar.allProjects', message: 'All projects' })}
           className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-accent"

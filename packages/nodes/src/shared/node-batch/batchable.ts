@@ -27,12 +27,14 @@ export const itemBatchable: BatchableConfig = {
   // An animation effect or a registered clip means the item animates its own
   // subtree (a fan's spin) — per-mesh transforms move under a static batch
   // instance. Light effects drive separate light objects, so a lit porch or
-  // lamp still batches.
+  // lamp still batches, unless its own body glows around the light.
   excluded: (node) =>
     Boolean(
       (
-        node as { asset?: { interactive?: { effects?: { kind: string }[] } } }
-      ).asset?.interactive?.effects?.some((effect) => effect.kind === 'animation'),
+        node as { asset?: { interactive?: { effects?: { kind: string; bodyGlow?: number }[] } } }
+      ).asset?.interactive?.effects?.some(
+        (effect) => effect.kind === 'animation' || effect.bodyGlow,
+      ),
     ) || itemClipRegistry.has(node.id as string),
   // Items hold their dirty mark until the GLB settles. A GLB that ships clips
   // autoplays its first one even without an interactive effect

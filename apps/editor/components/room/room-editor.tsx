@@ -19,56 +19,55 @@ import {
 } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import {
+  Check,
   Copy,
-  House,
   ImagePlus,
+  Lightbulb,
+  LightbulbOff,
+  List,
   Maximize,
-  PaintRoller,
+  Plus,
   Redo2,
   RotateCcw,
   RotateCw,
-  Ruler,
   SlidersHorizontal,
-  Sofa,
   Trash2,
   Undo2,
   X,
 } from 'lucide-react'
 import Link from 'next/link'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import type { SceneMeta } from '@/components/scene-loader'
 import { useLocalArtifactStore } from '@/lib/local-artifact-store'
 import {
   isPlaced,
+  type Placed,
+  placedThings,
   type Room,
   type RoomSize,
   readRoom,
   type SceneNodes,
   sizeOf,
 } from '@/lib/room/geometry'
+import { isDark, isLampAsset, moodPage, readLamp, readLighting } from '@/lib/room/lighting'
 import {
   buildStarterRoom,
   duplicateItem,
   removePlaced,
+  renamePlaced,
   resizePlaced,
+  setLamp,
   turnItem,
 } from '@/lib/room/room-edits'
 import { formatSize, type LengthUnit } from '@/lib/room/units'
 import { useRoomSave } from '@/lib/room/use-room-save'
-import { IconButton, LengthCard } from './controls'
+import { IconButton, LengthCard, Segments } from './controls'
 import { UNIT_KEY } from './new-room'
-import { FurniturePanel, PaintPanel, PhotoPanel, RoomPanel } from './panels'
-import { RoomStage, type StageHandle } from './stage'
+import { AddPanel, type AddTab, LampSettings, RoomPanel } from './panels'
+import { type Clear, RoomStage, type StageHandle } from './stage'
+import { type Layout, useLayout } from './use-layout'
 import './room.css'
-
-const PANELS = [
-  { id: 'room', label: 'Room', title: 'Room', icon: Ruler },
-  { id: 'furniture', label: 'Furniture', title: 'Furniture', icon: Sofa },
-  { id: 'photo', label: 'Photo', title: 'Add from a photo', icon: ImagePlus },
-  { id: 'paint', label: 'Paint', title: 'Walls and floor', icon: PaintRoller },
-] as const
-type PanelId = (typeof PANELS)[number]['id']
 
 const SAVE_TEXT: Record<SaveStatus, string> = {
   idle: 'Saved',
@@ -79,7 +78,23 @@ const SAVE_TEXT: Record<SaveStatus, string> = {
   error: 'Not saved. Trying again…',
 }
 
-const isUpright = () => window.matchMedia('(orientation: portrait), (max-width: 760px)').matches
+const MODES = [
+  { value: 'edit', label: 'Edit' },
+  { value: 'view', label: 'View' },
+] as const
+type Mode = (typeof MODES)[number]['value']
+
+/** What the bars and open panels cover, so the room is shown in what is left. As in room.css. */
+function clearFor(layout: Layout, mode: Mode, adding: boolean, side: boolean): Clear {
+  const clear: Clear = { top: 88, right: 20, bottom: 20, left: 20 }
+  if (mode === 'view') return clear
+  if (layout === 'wide')
+    return adding ? { ...clear, left: 384 } : { ...clear, left: 232, right: side ? 340 : 20 }
+  const { innerHeight } = window
+  if (adding) return { ...clear, bottom: Math.min(innerHeight * 0.52, 560) + 14 }
+  if (layout === 'phone') return { ...clear, bottom: side ? innerHeight * 0.46 + 84 : 90 }
+  return { ...clear, top: 88 + (side ? Math.min(innerHeight * 0.38, 460) : 0), bottom: 90 }
+}
 
 export function RoomEditor({
   initialScene,
@@ -95,7 +110,14 @@ export function RoomEditor({
   const initialNodes = useRef<SceneNodes>({})
   const starterSizeRef = useRef(starterSize)
   const [loaded, setLoaded] = useState(false)
-  const [panel, setPanel] = useState<PanelId | null>(null)
+  const layout = useLayout()
+  const [mode, setMode] = useState<Mode>('edit')
+  const [adding, setAdding] = useState<AddTab | null>(null)
+  // Beside the room there is space for both; on a phone, only for one at a time.
+  const [listChoice, setShowList] = useState<boolean | null>(null)
+  const showList = listChoice ?? layout !== 'phone'
+  const [settingsChoice, setShowSettings] = useState<boolean | null>(null)
+  const showSettings = settingsChoice ?? layout !== 'phone'
   const [selected, setSelected] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [status, setStatus] = useState<SaveStatus>('idle')
@@ -130,7 +152,6 @@ export function RoomEditor({
     initialNodes.current = useScene.getState().nodes
     if (!readRoom(initialNodes.current)) buildStarterRoom(starterSizeRef.current)
     setLoaded(true)
-    if (!isUpright()) setPanel('room')
     return () => {
       for (const stop of stops) stop?.()
       spatialGridManager.clear()
@@ -162,15 +183,39 @@ export function RoomEditor({
   }, [loaded, nodes, meta.id])
   const room = useMemo(() => (loaded ? readRoom(nodes) : null), [loaded, nodes])
 
-  const select = useCallback((id: string | null) => {
-    setSelected(id)
-    // On an upright screen the sheet and the picked thing's card would cover the room together.
-    if (id && isUpright()) setPanel(null)
-  }, [])
-  const openPanel = (id: PanelId) => {
-    setPanel((now) => (now === id ? null : id))
-    if (isUpright()) setSelected(null)
+  const lighting = useMemo(
+    () => readLighting(room?.siteId ? nodes[room.siteId] : undefined),
+    [nodes, room?.siteId],
+  )
+  const steadyLighting = useSteady(lighting)
+
+  const select = useCallback(
+    (id: string | null) => {
+      setSelected(id)
+      if (!id) return
+      setAdding(null)
+      setShowSettings(true)
+      if (layout === 'phone') setShowList(false)
+    },
+    [layout],
+  )
+  const toggleAdding = (tab: AddTab) => setAdding((now) => (now ? null : tab))
+  const toggleList = () => {
+    setShowList(!showList)
+    if (layout === 'phone') setShowSettings(false)
   }
+  const toggleSettings = () => {
+    setShowSettings(!showSettings)
+    if (layout === 'phone') setShowList(false)
+  }
+  const editing = mode === 'edit'
+  const listOpen = editing && showList && !adding
+  const settingsOpen = editing && showSettings && !adding
+  const sideOpen = layout === 'phone' ? settingsOpen : listOpen || settingsOpen
+  const clear = useMemo(
+    () => clearFor(layout, mode, adding !== null, sideOpen),
+    [layout, mode, adding, sideOpen],
+  )
   const saveThumbnail = useCallback(
     (blob: Blob, camera: SnapshotCameraData) => {
       if (camera.requestId || camera.captureMode) return
@@ -183,88 +228,139 @@ export function RoomEditor({
     [meta.id],
   )
 
-  const current = PANELS.find((entry) => entry.id === panel)
-  const panelProps = room && {
-    room,
-    unit,
-    facingWall: () => stage.current?.facingWall(),
-    onAdded: select,
-    onMessage: setMessage,
-  }
+  const picked = room && selected ? nodes[selected as never] : undefined
+  const thing = room && isPlaced(picked, room) ? picked : null
+  useEffect(() => {
+    if (selected && !thing) setSelected(null)
+  }, [selected, thing])
 
   return (
-    <div className="room-ui room-editor" data-panel={panel ?? undefined}>
+    <div
+      className="room-ui room-editor"
+      data-dark={isDark(lighting.mood) || undefined}
+      style={{ '--mood': moodPage(lighting.mood) } as CSSProperties}
+    >
       <main aria-label="Room" className="room-stage">
         {room && (
           <RoomStage
+            clear={clear}
             handle={stage}
-            onSelect={select}
+            lighting={steadyLighting}
+            onSelect={editing ? select : ignore}
             onThumbnail={saveThumbnail}
             room={room}
             sceneId={meta.id}
-            selectedId={selected}
+            selectedId={editing ? selected : null}
           />
         )}
       </main>
 
       <header className="room-top">
         <div className="glass room-title">
-          <NameField name={name} onRename={rename} />
-          <p aria-live="polite">
-            {room && `${formatSize([room.width, room.length], unit)} · `}
-            {SAVE_TEXT[status]}
+          <Link aria-label="Close" className="icon-button" href="/">
+            <X aria-hidden size={22} />
+          </Link>
+          <div>
+            <NameField label="Room name" name={name} onRename={rename} />
+            <p>{room && formatSize([room.width, room.length], unit)}</p>
+          </div>
+        </div>
+        <div className="glass room-mode">
+          <Segments label="Mode" onChange={setMode} options={MODES} value={mode} />
+        </div>
+        <div className="glass room-pill">
+          {editing && <History />}
+          <IconButton label="Show the whole room" onClick={() => stage.current?.look('corner')}>
+            <Maximize aria-hidden size={20} />
+          </IconButton>
+          <p aria-live="polite" className="saved" data-status={status}>
+            {SAVE_TEXT[status] === 'Saved' && <Check aria-hidden size={16} strokeWidth={3} />}
+            <span>{SAVE_TEXT[status]}</span>
           </p>
         </div>
-        <History onFit={() => stage.current?.resetView()} />
       </header>
 
-      <nav aria-label="Tools" className="glass room-rail">
-        <Link className="room-tab" href="/">
-          <House aria-hidden size={24} /> Rooms
-        </Link>
-        {PANELS.map(({ id, label, icon: Icon }) => (
-          <button
-            aria-pressed={panel === id}
-            className="room-tab"
-            key={id}
-            onClick={() => openPanel(id)}
-            type="button"
-          >
-            <Icon aria-hidden size={24} /> {label}
-          </button>
-        ))}
-        <span className="room-rail-spacer" />
-        {/* A full page load: the two editors keep the scene in the same place. */}
-        <a className="room-tab" href={`/project/${meta.id}/advanced`}>
-          <SlidersHorizontal aria-hidden size={24} /> Full editor
-        </a>
-      </nav>
+      {room && listOpen && (
+        <nav aria-label="Things in the room" className="glass room-things">
+          <ThingList onSelect={select} selectedId={selected} things={placedThings(nodes, room)} />
+        </nav>
+      )}
 
-      {current && panelProps && (
-        <section aria-label={current.title} className="glass room-panel" key={current.id}>
+      {editing && (
+        <div className="glass room-actions">
+          <IconButton
+            aria-expanded={adding !== null}
+            className="add"
+            label="Add something"
+            onClick={() => toggleAdding('furniture')}
+          >
+            <Plus aria-hidden size={26} strokeWidth={2.4} />
+          </IconButton>
+          <IconButton label="Add from a photo" onClick={() => setAdding('photo')}>
+            <ImagePlus aria-hidden size={22} />
+          </IconButton>
+          <IconButton aria-pressed={listOpen} label="List of things" onClick={toggleList}>
+            <List aria-hidden size={22} />
+          </IconButton>
+          <IconButton aria-pressed={settingsOpen} label="Settings" onClick={toggleSettings}>
+            <SlidersHorizontal aria-hidden size={21} />
+          </IconButton>
+        </div>
+      )}
+
+      {room && settingsOpen && (
+        <section
+          aria-label={thing ? 'Selected thing' : 'Room settings'}
+          className="glass room-settings"
+          key={thing?.id ?? 'room'}
+        >
+          {thing ? (
+            <ThingPanel
+              node={thing}
+              onMessage={setMessage}
+              onSelect={select}
+              room={room}
+              unit={unit}
+            />
+          ) : (
+            <>
+              <div className="room-panel-head">
+                <h2>{name}</h2>
+              </div>
+              <div className="room-panel-body rows">
+                <RoomPanel
+                  fullEditor={`/project/${meta.id}/advanced`}
+                  onLook={(from) => stage.current?.look(from)}
+                  onUnitChange={changeUnit}
+                  room={room}
+                  unit={unit}
+                />
+              </div>
+            </>
+          )}
+        </section>
+      )}
+
+      {room && editing && adding && (
+        <section aria-label="Add something" className="glass room-add">
           <div className="room-panel-head">
-            <h2>{current.title}</h2>
-            <IconButton className="filled" label="Close" onClick={() => setPanel(null)}>
+            <h2>Add</h2>
+            <IconButton className="filled" label="Close" onClick={() => setAdding(null)}>
               <X aria-hidden size={20} />
             </IconButton>
           </div>
           <div className="room-panel-body">
-            {current.id === 'room' && <RoomPanel {...panelProps} onUnitChange={changeUnit} />}
-            {current.id === 'furniture' && <FurniturePanel {...panelProps} />}
-            {current.id === 'photo' && <PhotoPanel {...panelProps} />}
-            {current.id === 'paint' && <PaintPanel room={panelProps.room} />}
+            <AddPanel
+              facingWall={() => stage.current?.facingWall()}
+              onAdded={select}
+              onMessage={setMessage}
+              onTab={setAdding}
+              room={room}
+              tab={adding}
+              unit={unit}
+            />
           </div>
         </section>
-      )}
-
-      {room && selected && (
-        <SelectionCard
-          id={selected}
-          onMessage={setMessage}
-          onSelect={setSelected}
-          room={room}
-          unit={unit}
-        />
       )}
 
       {conflict ? (
@@ -285,12 +381,30 @@ export function RoomEditor({
   )
 }
 
-function NameField({ name, onRename }: { name: string; onRename: (name: string) => void }) {
+const ignore = () => {}
+
+/** The same object for as long as it says the same, so an edit elsewhere does not relight the room. */
+function useSteady<T>(value: T): T {
+  const steady = useRef(value)
+  if (JSON.stringify(steady.current) !== JSON.stringify(value)) steady.current = value
+  return steady.current
+}
+
+function NameField({
+  label,
+  name,
+  onRename,
+}: {
+  label: string
+  name: string
+  onRename: (name: string) => void
+}) {
   const [text, setText] = useState(name)
   useEffect(() => setText(name), [name])
   return (
     <input
-      aria-label="Room name"
+      aria-label={label}
+      className="name-field"
       enterKeyHint="done"
       maxLength={80}
       onBlur={() => {
@@ -307,70 +421,152 @@ function NameField({ name, onRename }: { name: string; onRename: (name: string) 
   )
 }
 
-function History({ onFit }: { onFit: () => void }) {
+function History() {
   const canUndo = useStore(useScene.temporal, (state) => state.pastStates.length > 0)
   const canRedo = useStore(useScene.temporal, (state) => state.futureStates.length > 0)
   return (
-    <div className="glass room-pill">
+    <>
       <IconButton disabled={!canUndo} label="Undo" onClick={() => runUndo()}>
         <Undo2 aria-hidden size={21} />
       </IconButton>
       <IconButton disabled={!canRedo} label="Redo" onClick={() => runRedo()}>
         <Redo2 aria-hidden size={21} />
       </IconButton>
-      <IconButton label="Show the whole room" onClick={onFit}>
-        <Maximize aria-hidden size={20} />
-      </IconButton>
-    </div>
+    </>
+  )
+}
+
+const nameOf = (node: Placed) =>
+  node.name || (node.type === 'item' ? node.asset.name : node.type === 'door' ? 'Door' : 'Window')
+
+function ThingList({
+  things,
+  selectedId,
+  onSelect,
+}: {
+  things: Placed[]
+  selectedId: string | null
+  onSelect: (id: string | null) => void
+}) {
+  const sorted = things
+    .map((node) => ({ node, name: nameOf(node) }))
+    .sort((a, b) => a.name.localeCompare(b.name))
+  return (
+    <ul>
+      {sorted.map(({ node, name }) => {
+        const lamp = node.type === 'item' ? readLamp(node) : null
+        return (
+          <li key={node.id}>
+            <button
+              aria-pressed={node.id === selectedId}
+              onClick={() => onSelect(node.id === selectedId ? null : node.id)}
+              type="button"
+            >
+              {name}
+            </button>
+            {node.type === 'item' && lamp && (
+              <IconButton
+                aria-pressed={lamp.on}
+                label={`${name}: light`}
+                onClick={() => setLamp(node, { ...lamp, on: !lamp.on })}
+              >
+                {lamp.on ? (
+                  <Lightbulb aria-hidden fill="#ffdb57" size={18} />
+                ) : (
+                  <LightbulbOff aria-hidden size={18} />
+                )}
+              </IconButton>
+            )}
+          </li>
+        )
+      })}
+    </ul>
   )
 }
 
 const TURN = Math.PI / 4
 
-function SelectionCard({
-  id,
+function ThingPanel({
+  node,
   room,
   unit,
   onSelect,
   onMessage,
 }: {
-  id: string
+  node: Placed
   room: Room
   unit: LengthUnit
   onSelect: (id: string | null) => void
   onMessage: (message: string) => void
 }) {
-  const node = useScene((state) => state.nodes[id as never])
-  const present = isPlaced(node, room)
-  useEffect(() => {
-    if (!present) onSelect(null)
-  }, [present, onSelect])
-  if (!isPlaced(node, room)) return null
-
   const [width, height, depth] = sizeOf(node)
   const isItem = node.type === 'item'
   const flat = isItem && node.asset.tags?.some((tag) => tag === 'poster' || tag === 'curtain')
   const rug = isItem && node.asset.tags?.includes('rug')
+  // What an item with moving parts does is its own light and motion.
+  const canGlow =
+    isItem && !node.asset.interactive?.effects.some((effect) => effect.kind === 'animation')
   const resize = (size: [number, number, number]) => {
     if (resizePlaced(room, node, size)) return true
-    onMessage(`That does not fit on this wall next to what is already there.`)
+    onMessage('That does not fit on this wall next to what is already there.')
     return false
   }
-  const title = isItem ? node.name || node.asset.name : node.type === 'door' ? 'Door' : 'Window'
+  const lampFirst = isItem && isLampAsset(node.asset)
+  const sizes = (
+    <div className="stats">
+      <LengthCard
+        colour="yellow"
+        label="Width"
+        metres={width}
+        onChange={(value) => resize([value, height, depth])}
+        unit={unit}
+      />
+      {!rug && (
+        <LengthCard
+          colour="orange"
+          label="Height"
+          max={room.height}
+          metres={height}
+          onChange={(value) => resize([width, value, depth])}
+          unit={unit}
+        />
+      )}
+      {isItem && !flat && (
+        <LengthCard
+          colour="purple"
+          label={rug ? 'Length' : 'Depth'}
+          metres={depth}
+          onChange={(value) => resize([width, height, value])}
+          unit={unit}
+        />
+      )}
+    </div>
+  )
   return (
-    <div className="selection">
-      <section aria-label={title} className="glass selection-card">
-        <div className="selection-head">
-          <h2>{title}</h2>
-          {isItem && !node.asset.attachTo && (
+    <>
+      <div className="room-panel-head">
+        <NameField
+          label="Name"
+          name={nameOf(node)}
+          onRename={(next) => renamePlaced(node.id, next)}
+        />
+        <IconButton className="filled" label="Done" onClick={() => onSelect(null)}>
+          <X aria-hidden size={20} />
+        </IconButton>
+      </div>
+      <div className="room-panel-body">
+        <div className="tools">
+          {isItem && (!node.asset.attachTo || node.asset.attachTo === 'ceiling') && (
             <>
               <IconButton
+                className="filled"
                 label="Turn left"
                 onClick={() => turnItem(room, node, node.rotation[1] + TURN)}
               >
                 <RotateCcw aria-hidden size={20} />
               </IconButton>
               <IconButton
+                className="filled"
                 label="Turn right"
                 onClick={() => turnItem(room, node, node.rotation[1] - TURN)}
               >
@@ -379,46 +575,26 @@ function SelectionCard({
             </>
           )}
           {isItem && (
-            <IconButton label="Duplicate" onClick={() => onSelect(duplicateItem(room, node))}>
+            <IconButton
+              className="filled"
+              label="Duplicate"
+              onClick={() => onSelect(duplicateItem(room, node))}
+            >
               <Copy aria-hidden size={20} />
             </IconButton>
           )}
-          <IconButton className="danger" label="Remove" onClick={() => removePlaced(node.id)}>
+          <IconButton
+            className="filled danger"
+            label="Remove"
+            onClick={() => removePlaced(node.id)}
+          >
             <Trash2 aria-hidden size={20} />
           </IconButton>
-          <IconButton className="filled" label="Done" onClick={() => onSelect(null)}>
-            <X aria-hidden size={20} />
-          </IconButton>
         </div>
-        <div className="stats">
-          <LengthCard
-            colour="yellow"
-            label="Width"
-            metres={width}
-            onChange={(value) => resize([value, height, depth])}
-            unit={unit}
-          />
-          {!rug && (
-            <LengthCard
-              colour="orange"
-              label="Height"
-              max={room.height}
-              metres={height}
-              onChange={(value) => resize([width, value, depth])}
-              unit={unit}
-            />
-          )}
-          {isItem && !flat && (
-            <LengthCard
-              colour="purple"
-              label={rug ? 'Length' : 'Depth'}
-              metres={depth}
-              onChange={(value) => resize([width, height, value])}
-              unit={unit}
-            />
-          )}
-        </div>
-      </section>
-    </div>
+        {!lampFirst && sizes}
+        {canGlow && <LampSettings item={node} />}
+        {lampFirst && sizes}
+      </div>
+    </>
   )
 }

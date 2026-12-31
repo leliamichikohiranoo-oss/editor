@@ -115,7 +115,7 @@ async function withCameraStage(
   globalThis.cancelAnimationFrame = () => {}
 
   const canvas = Object.assign(new EventTarget(), {
-    ownerDocument: globalThis.document,
+    ownerDocument: Object.assign(globalThis.document, { defaultView: globalThis.window }),
     style: { cursor: '', touchAction: '' },
     setAttribute() {},
     removeAttribute() {},

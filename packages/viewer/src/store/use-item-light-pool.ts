@@ -6,7 +6,7 @@ import {
   sceneRegistry,
   useInteractive,
 } from '@pascal-app/core'
-import { type Object3D, Quaternion } from 'three'
+import { type Object3D, Quaternion, Vector3 } from 'three'
 import { create } from 'zustand'
 import type { PooledLight } from '../systems/item-light/pooled-lights'
 
@@ -17,6 +17,7 @@ export type LightSource = PooledLight & {
 }
 
 const _quaternion = new Quaternion()
+const _position = new Vector3()
 
 export function catalogLightSource(
   key: string,
@@ -54,8 +55,10 @@ export function catalogLightSource(
         object.localToWorld(out)
         return true
       }
-      object.getWorldPosition(out)
-      out.set(out.x + effect.offset[0], out.y + effect.offset[1], out.z + effect.offset[2])
+      object.getWorldQuaternion(_quaternion)
+      const { x, y, z } = object.getWorldPosition(_position)
+      out.set(...effect.offset).applyQuaternion(_quaternion)
+      out.set(out.x + x, out.y + y, out.z + z)
       return true
     },
     getIntensity: () => {

@@ -66,6 +66,7 @@ import { positionLocal, smoothstep, time } from 'three/tsl'
 import { BlockFaceHostFrame } from '../shared/block-face-host'
 import { canRegisterItemLight } from '../shared/item-light-placement'
 import { RoofFaceHostFrame } from '../shared/roof-face-host'
+import { type BodyGlowEffect, glowAround } from './body-glow'
 import {
   cancelItemModelLoad,
   getItemResourceFailures,
@@ -664,6 +665,11 @@ const LoadedModelRenderer = ({
 
   const handlers = useNodeEvents(node, 'item')
   const { interactive } = node.asset
+  const lightEffects = useMemo(
+    () => interactive?.effects.filter((e): e is LightEffect => e.kind === 'light') ?? [],
+    [interactive],
+  )
+  const glowing = lightEffects.find((effect): effect is BodyGlowEffect => !!effect.bodyGlow)
 
   useEffect(() => {
     if (!node.parentId) return
@@ -732,13 +738,19 @@ const LoadedModelRenderer = ({
       mesh.castShadow = materialCastsShadow(mesh.material)
       mesh.receiveShadow = !hasLegacyGlass
     }
+    const stopGlow = glowing
+      ? glowAround(
+          meshEntries.map(({ mesh }) => mesh),
+          `${node.id}:${lightEffects.indexOf(glowing)}`,
+          glowing,
+        )
+      : undefined
     notifyRoomMaterialsChanged(root)
-  }, [shading, textures, colorPreset, node.slots, sceneMaterials])
+    return stopGlow
+  }, [shading, textures, colorPreset, node.id, node.slots, sceneMaterials, lightEffects, glowing])
 
   const animEffect =
     interactive?.effects.find((e): e is AnimationEffect => e.kind === 'animation') ?? null
-  const lightEffects =
-    interactive?.effects.filter((e): e is LightEffect => e.kind === 'light') ?? []
 
   // Expose this item's clips to the GLB bake: the GLB owns them and they are
   // not in the scene graph, so the export can't find them without this

@@ -343,6 +343,7 @@ export {
   type ViewerBreadcrumb,
   type ViewerBreadcrumbHandler,
 } from './lib/pointer-events'
+export { trackPointerGestures } from './lib/pointer-gesture'
 export { SSGI_PARAMS } from './lib/post-fx-params'
 export {
   cloneOwnedMaterial,

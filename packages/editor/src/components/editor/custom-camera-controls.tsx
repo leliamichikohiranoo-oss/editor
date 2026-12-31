@@ -18,6 +18,7 @@ import {
 import {
   GRID_LAYER,
   getLevelPresentationY,
+  trackPointerGestures,
   useSceneGroundReplacement,
   useViewer,
   worldBounds,
@@ -79,6 +80,7 @@ import {
   paintIsolationYaw,
   usePaintIsolation,
 } from '../../lib/paint-isolation'
+import { paintRegionModeActive, usePaintRegionMode } from '../../lib/paint-region-mode'
 import type { SpaceMouseView } from '../../lib/spacemouse-session'
 import { editorOwnsOneFingerDrag } from '../../lib/touch-gesture-priority'
 import useEditor, { takePreviewCameraRestore } from '../../store/use-editor'
@@ -540,6 +542,8 @@ export const CustomCameraControls = ({
     [],
   )
   useEffect(() => () => cameraDraggingLifecycle.end(), [cameraDraggingLifecycle])
+  // One finger both turns the view and taps: the camera claims it before its tap is known.
+  useEffect(() => trackPointerGestures(gl.domElement, { touchOnly: true }), [gl])
   useEffect(() => {
     camera.layers.enable(EDITOR_LAYER)
     camera.layers.enable(GRID_LAYER)
@@ -1232,12 +1236,13 @@ export const CustomCameraControls = ({
   const endpointReshape = useEndpointReshape()
   const activeHandleDrag = useActiveHandleDrag()
   const isBoxSelectActive = mode === 'select' && selectionTool === 'marquee'
-  // The mode term lives in `editorOwnsOneFingerDrag` rather than in this OR: a
-  // brush mode owns the drag the way an armed tool does, but none of the
-  // transient terms notice it (entering paint or sculpt *clears* `tool`, and its
-  // scope is `painting`/`sculpting`, not `handle-drag`).
+  // The modes live in `editorOwnsOneFingerDrag` rather than in this OR: sculpting
+  // owns the drag the way an armed tool does, but none of the transient terms
+  // notice it (entering it *clears* `tool`).
+  usePaintRegionMode((s) => s.mode)
   const isInteracting = editorOwnsOneFingerDrag({
     mode,
+    paintRegion: paintRegionModeActive(mode),
     activeGesture: Boolean(
       tool || movingNode || endpointReshape || activeHandleDrag || isBoxSelectActive,
     ),

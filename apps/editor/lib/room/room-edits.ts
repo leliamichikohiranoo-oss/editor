@@ -1,10 +1,21 @@
-import { type AnyNode, type AnyNodeId, type AssetInput, ItemNode, useScene } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  type AssetInput,
+  ItemNode,
+  pauseSceneHistory,
+  resumeSceneHistory,
+  useScene,
+} from '@pascal-app/core'
 import { createRoom } from '@pascal-app/core/agent-operations'
 import { planWallOpening } from '@pascal-app/core/building'
 import {
   FLOOR_TOP,
+  hangingHeight,
+  hangsFromCeiling,
   hungOn,
   moveFloorItem,
+  type NodePatch,
   type Opening,
   openFloorSpot,
   openWallSpot,
@@ -12,7 +23,6 @@ import {
   type Room,
   type RoomSize,
   type RoomWall,
-  readRoom,
   resizeRoom,
   restingHeight,
   roomOutline,
@@ -22,6 +32,16 @@ import {
   slideOpening,
   thingsOn,
 } from './geometry'
+import {
+  isLampAsset,
+  type Lamp,
+  lampPatch,
+  lightingPatch,
+  NEW_LAMP,
+  type RoomLighting,
+  readLamp,
+  siteOf,
+} from './lighting'
 
 const scene = () => useScene.getState()
 /** One edit is one step of undo, with the construction Pascal derives from it. */
@@ -95,7 +115,8 @@ export function addOpening(kind: 'door' | 'window', room: Room, wall: RoomWall):
 export function addItem(asset: AssetInput, room: Room, wall: RoomWall | undefined): string {
   const node = ItemNode.parse({ asset, name: asset.name })
   const size = sizeOf(node)
-  if (node.asset.attachTo && node.asset.attachTo !== 'ceiling' && wall) {
+  const isCeiling = node.asset.attachTo === 'ceiling'
+  if (node.asset.attachTo && !isCeiling && wall) {
     // Curtains hang from the top of the wall; everything else at eye level.
     const isCurtain = node.asset.tags?.includes('curtain')
     const v = isCurtain ? room.height : 1.5 - size[1] / 2
@@ -114,15 +135,20 @@ export function addItem(asset: AssetInput, room: Room, wall: RoomWall | undefine
       yaw: 0,
     })
     const y = restingHeight(scene().nodes, room, size, pose, new Set())
-    node.position = [pose.x, node.asset.attachTo === 'ceiling' ? room.height - size[1] : y, pose.z]
+    node.position = [pose.x, isCeiling ? hangingHeight(room, size[1]) : y, pose.z]
     node.parentId = room.levelId
   }
+  if (isLampAsset(asset)) Object.assign(node, lampPatch(node, NEW_LAMP, size))
   step(() => scene().createNode(node, node.parentId as AnyNodeId))
   return node.id
 }
 
 export function removePlaced(id: string): void {
   step(() => scene().deleteNode(id as AnyNodeId))
+}
+
+export function renamePlaced(id: string, name: string): void {
+  step(() => scene().updateNode(id as AnyNodeId, { name }))
 }
 
 export function duplicateItem(room: Room, item: ItemNode): string {
@@ -139,7 +165,9 @@ export function duplicateItem(room: Room, item: ItemNode): string {
       z: item.position[2] + 0.3,
       yaw: item.rotation[1],
     })
-    const y = restingHeight(scene().nodes, room, size, pose, new Set())
+    const y = hangsFromCeiling(item, room)
+      ? item.position[1]
+      : restingHeight(scene().nodes, room, size, pose, new Set())
     node.position = [pose.x, y, pose.z]
   }
   step(() => scene().createNode(node, node.parentId as AnyNodeId))
@@ -181,11 +209,14 @@ export function resizePlaced(
           { x: node.position[0], z: node.position[2], yaw: node.rotation[1] },
           0,
         )
-        return { position: [pose.x, node.position[1], pose.z] }
+        const y = hangsFromCeiling(node, room) ? hangingHeight(room, size[1]) : node.position[1]
+        return { position: [pose.x, y, pose.z] }
       })()
+  const lamp = readLamp(node)
+  const light = lamp ? lampPatch(node, lamp, [...size]) : {}
   step(() =>
     scene().updateNodes([
-      { id: node.id, data: { scale, ...place } as Partial<AnyNode> },
+      { id: node.id, data: { scale, ...place, ...light } as Partial<AnyNode> },
       ...thingsOn(scene().nodes, room, node).map((rider) => ({
         id: rider.id,
         data: {
@@ -223,4 +254,38 @@ export function paintFloor(room: Room, finish: string): void {
   step(() => scene().updateNode(zone.id, { floor: { ...zone.floor, finish } }))
 }
 
-export const currentRoom = (): Room | null => readRoom(scene().nodes)
+/** What a slider moves, as it was before the finger went down. */
+let sliding: NodePatch | null = null
+
+/**
+ * Applies an edit. While a slider is still moving (`done` false) the room shows it and no step of
+ * undo is made; letting go makes one, from where the slider started.
+ */
+function applySliding({ id, data }: NodePatch, done: boolean): void {
+  if (!done) {
+    if (!sliding) {
+      const node = scene().nodes[id] as Record<string, unknown> | undefined
+      if (!node) return
+      const before = Object.fromEntries(Object.keys(data).map((key) => [key, node[key]]))
+      sliding = { id, data: before as Partial<AnyNode> }
+      pauseSceneHistory(useScene)
+    }
+    scene().updateNodes([{ id, data }])
+    return
+  }
+  if (sliding) {
+    scene().updateNodes([sliding])
+    sliding = null
+    resumeSceneHistory(useScene)
+  }
+  step(() => scene().updateNodes([{ id, data }]))
+}
+
+export function setLighting(room: Room, lighting: RoomLighting, done = true): void {
+  const site = siteOf(room)
+  if (site) applySliding({ id: site.id, data: lightingPatch(site, lighting) }, done)
+}
+
+export function setLamp(item: ItemNode, lamp: Lamp, done = true): void {
+  applySliding({ id: item.id, data: lampPatch(item, lamp, sizeOf(item)) }, done)
+}

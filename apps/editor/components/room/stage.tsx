@@ -3,7 +3,6 @@
 import {
   pauseSceneHistory,
   resumeSceneHistory,
-  type SitePresentation,
   type SnapshotCapturePose,
   sceneRegistry,
   useScene,
@@ -45,6 +44,7 @@ import {
   slideOpening,
   thingsOn,
 } from '@/lib/room/geometry'
+import { moodPresentation, type RoomLighting } from '@/lib/room/lighting'
 import {
   corners,
   facingWall,
@@ -59,31 +59,23 @@ const { ACTION } = CameraControlsImpl
 /** A finger that moves less than this between touching and letting go has tapped. */
 const TAP_TRAVEL = 9
 const FIT_MARGIN = 1.08
-/** Kept clear over and under the room, in pixels, for the bar above it and the card below. */
-const CLEAR_TOP = 84
-const CLEAR_BOTTOM = 168
-/** On a stage this low a sheet is open, which the card never shows with. */
-const SHEET_HEIGHT = 640
 const FIELD_OF_VIEW = 30
 
-/** Bright and even, so a colour in the room looks like the same colour in the shop. */
-const SOFT_LIGHT: SitePresentation = {
-  exposure: 1,
-  // Without it every edge is smoothed instead, which a small bright room gains more from.
-  postprocessing: { ambientOcclusion: false },
-  lighting: {
-    ambient: { color: '#ffffff', intensity: 1.1 },
-    hemi: { sky: '#ffffff', ground: '#e9e2d8', intensity: 0.9 },
-    lights: [
-      { position: [5, 16, 8], color: '#fff6e8', intensity: 1.7, castShadow: true },
-      { position: [-10, 8, 6], color: '#eef3ff', intensity: 0.5 },
-    ],
-  },
+/** Kept clear around the room, in pixels, for the bars and panels over the picture. */
+export type Clear = { top: number; right: number; bottom: number; left: number }
+const NOTHING: Clear = { top: 0, right: 0, bottom: 0, left: 0 }
+
+/** Directions from the room to the eye. */
+const VIEWS = {
+  corner: new Vector3(0.75, 0.72, 1),
+  front: new Vector3(0, 0.22, 1),
+  above: new Vector3(0, 1, 0.02),
 }
+export type StageView = keyof typeof VIEWS
 
 export type StageHandle = {
   facingWall: () => RoomWall | undefined
-  resetView: () => void
+  look: (from: StageView) => void
   /** The whole room from the present side, for a 4:3 picture of it. */
   picturePose: () => SnapshotCapturePose
 }
@@ -93,6 +85,8 @@ export function RoomStage({
   sceneId,
   room,
   handle,
+  clear,
+  lighting,
   selectedId,
   onSelect,
   onThumbnail,
@@ -100,11 +94,14 @@ export function RoomStage({
   sceneId: string
   room: Room
   handle: RefObject<StageHandle | null>
+  clear: Clear
+  lighting: RoomLighting
   selectedId: string | null
   onSelect: (id: string | null) => void
   onThumbnail: (blob: Blob, camera: SnapshotCameraData) => void
 }) {
   const [ready, setReady] = useState(false)
+  const presentation = useMemo(() => moodPresentation(lighting), [lighting])
   const weakGpu = useViewer((state) => state.renderQuality === 'low')
   // Outlines it, without the label Pascal's own selection comes with.
   useEffect(() => {
@@ -119,7 +116,7 @@ export function RoomStage({
         sceneReadyKey={sceneId}
         selectionManager="custom"
         maxPixelRatio={weakGpu ? undefined : 1.75}
-        presentation={SOFT_LIGHT}
+        presentation={presentation}
         transparent
         daylight={false}
         useBvh={false}
@@ -128,6 +125,7 @@ export function RoomStage({
         <InteractiveSystem />
         <ThumbnailGenerator onThumbnailCapture={onThumbnail} />
         <RoomView
+          clear={clear}
           handle={handle}
           onSelect={onSelect}
           ready={ready}
@@ -144,12 +142,14 @@ export function RoomStage({
 function RoomView({
   room,
   ready,
+  clear,
   handle,
   selectedId,
   onSelect,
 }: {
   room: Room
   ready: boolean
+  clear: Clear
   handle: RefObject<StageHandle | null>
   selectedId: string | null
   onSelect: (id: string | null) => void
@@ -157,17 +157,21 @@ function RoomView({
   const controls = useRef<CameraControlsImpl>(null)
   const camera = useThree((state) => state.camera) as PerspectiveCamera
   const size = useThree((state) => state.size)
-  const { width, length, height, bounds } = room
-  const cx = (bounds.minX + bounds.maxX) / 2
-  const cz = (bounds.minZ + bounds.maxZ) / 2
+  const { width, length, height } = room
+  // Numbers, not the room itself: an edit that leaves its size alone must leave the view alone.
+  const { minX, maxX, minZ, maxZ } = room.bounds
+  const cx = (minX + maxX) / 2
+  const cz = (minZ + maxZ) / 2
 
   /** Where to stand to see the whole room from this direction, in a picture of this shape. */
   const poseFrom = useCallback(
-    (direction: Vector3, aspect: number, usable: number) => {
+    (direction: Vector3, picture: { width: number; height: number }, clear: Clear) => {
       const target = new Vector3(cx, height / 2, cz)
       const back = direction.clone().normalize()
       const right = new Vector3(0, 1, 0).cross(back).normalize()
       const up = back.clone().cross(right)
+      const usableWidth = picture.width - clear.left - clear.right
+      const usableHeight = picture.height - clear.top - clear.bottom
       const screen = Math.tan((FIELD_OF_VIEW * Math.PI) / 360)
       const half = new Vector3(width / 2, height / 2, length / 2)
       const reach =
@@ -178,8 +182,8 @@ function RoomView({
             return (
               point.dot(back) +
               Math.max(
-                Math.abs(point.dot(right)) / (screen * aspect),
-                Math.abs(point.dot(up)) / (screen * usable),
+                (Math.abs(point.dot(right)) * picture.height) / (screen * usableWidth),
+                (Math.abs(point.dot(up)) * picture.height) / (screen * usableHeight),
               )
             )
           }),
@@ -195,17 +199,16 @@ function RoomView({
       if (!control || !size.width || !size.height) return
       camera.fov = FIELD_OF_VIEW
       camera.updateProjectionMatrix()
-      const below = size.height < SHEET_HEIGHT ? 16 : CLEAR_BOTTOM
-      const { eye, target, reach, screen } = poseFrom(
-        direction,
-        size.width / size.height,
-        Math.max(0.4, 1 - (CLEAR_TOP + below) / size.height),
-      )
-      const lift = ((below - CLEAR_TOP) / size.height) * screen * reach
-      void control.setFocalOffset(0, lift, 0, animate)
+      const { top, right, bottom, left } = clear
+      const { eye, target, reach, screen } = poseFrom(direction, size, clear)
+      // Any further out or aside and the room is lost from sight.
+      control.maxDistance = reach * 1.7
+      control.setBoundary(new Box3(new Vector3(minX, 0, minZ), new Vector3(maxX, height, maxZ)))
+      const perPixel = (screen * reach) / size.height
+      void control.setFocalOffset((right - left) * perPixel, (bottom - top) * perPixel, 0, animate)
       void control.setLookAt(...eye.toArray(), ...target.toArray(), animate)
     },
-    [camera, size.width, size.height, poseFrom],
+    [camera, size, clear, poseFrom, minX, maxX, minZ, maxZ, height],
   )
 
   // Opens on the front corner, then keeps the person's own angle as the room or the space for it
@@ -216,7 +219,7 @@ function RoomView({
     if (!control) return
     const direction = opened.current
       ? control.getPosition(new Vector3()).sub(control.getTarget(new Vector3()))
-      : FRONT_CORNER
+      : VIEWS.corner
     fit(direction, opened.current)
     if (ready) opened.current = true
   }, [fit, ready])
@@ -228,9 +231,9 @@ function RoomView({
         const current = readRoom(useScene.getState().nodes)
         return current ? facingWall(current, view()) : undefined
       },
-      resetView: () => fit(FRONT_CORNER, true),
+      look: (from) => fit(VIEWS[from], true),
       picturePose: () => {
-        const { eye, target } = poseFrom(view().negate(), 4 / 3, 1)
+        const { eye, target } = poseFrom(view().negate(), { width: 4, height: 3 }, NOTHING)
         const turn = new Matrix4().lookAt(eye, target, new Vector3(0, 1, 0))
         return {
           position: eye.toArray(),
@@ -279,17 +282,18 @@ function RoomView({
   )
   return (
     <CameraControls
+      dollyToCursor
+      draggingSmoothTime={0.08}
       makeDefault
-      maxDistance={80}
       maxPolarAngle={Math.PI / 2 - 0.05}
-      minDistance={1}
+      minDistance={0.4}
       mouseButtons={mouseButtons}
       ref={controls}
+      smoothTime={0.3}
       touches={touches}
     />
   )
 }
-const FRONT_CORNER = new Vector3(0.75, 0.72, 1)
 
 type Drag = {
   pointerId: number

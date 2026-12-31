@@ -207,8 +207,10 @@ export function buildGlbLightRegs(
               .applyMatrix4(object.matrixWorld)
             return true
           }
-          object.getWorldPosition(out)
-          out.set(out.x + effect.offset[0], out.y + effect.offset[1], out.z + effect.offset[2])
+          object.getWorldQuaternion(_quaternion)
+          const { x, y, z } = object.getWorldPosition(_position)
+          out.set(...effect.offset).applyQuaternion(_quaternion)
+          out.set(out.x + x, out.y + y, out.z + z)
           return true
         },
         getIntensity: () => {
@@ -348,6 +350,7 @@ export type GlbLightReg = PooledLight & {
 }
 
 const _quaternion = new Quaternion()
+const _position = new Vector3()
 
 /** The nearest level-identity ancestor's pascalId, for the level factor. */
 function findLevelId(object: Object3D): string | null {

@@ -181,6 +181,13 @@ export function settleOnFloor(
 const standsOnFloor = (node: AnyNode, room: Room): node is ItemNode =>
   node.type === 'item' && !node.asset.attachTo && node.parentId === room.levelId
 
+export const hangsFromCeiling = (node: ItemNode, room: Room): boolean =>
+  node.type === 'item' && node.asset.attachTo === 'ceiling' && node.parentId === room.levelId
+
+/** Where the bottom of a thing this high is when it hangs from the ceiling. */
+export const hangingHeight = (room: Pick<Room, 'height'>, height: number): number =>
+  FLOOR_TOP + room.height - height
+
 /** Whether a floor point lies on the item, in the item's own turned frame. */
 function covers(item: ItemNode, x: number, z: number): boolean {
   const [width, , depth] = getScaledDimensions(item)
@@ -250,13 +257,16 @@ export function moveFloorItem(
   const turn = target.yaw - item.rotation[1]
   const c = Math.cos(turn)
   const s = Math.sin(turn)
-  const y = restingHeight(
-    nodes,
-    room,
-    getScaledDimensions(item),
-    target,
-    new Set([item.id, ...riders.map((rider) => rider.id)]),
-  )
+  const size = getScaledDimensions(item)
+  const y = hangsFromCeiling(item, room)
+    ? hangingHeight(room, size[1])
+    : restingHeight(
+        nodes,
+        room,
+        size,
+        target,
+        new Set([item.id, ...riders.map((rider) => rider.id)]),
+      )
   return [
     {
       id: item.id,
@@ -501,7 +511,9 @@ export function resizeRoom(nodes: SceneNodes, room: Room, size: RoomSize): NodeP
   }
 
   for (const node of Object.values(nodes)) {
-    if (!standsOnFloor(node, room)) continue
+    if (node.type !== 'item') continue
+    const hangs = hangsFromCeiling(node, room)
+    if (!hangs && !standsOnFloor(node, room)) continue
     const yaw = node.rotation[1]
     const pose = settleOnFloor(
       next,
@@ -521,7 +533,8 @@ export function resizeRoom(nodes: SceneNodes, room: Room, size: RoomSize): NodeP
       },
       0,
     )
-    patches.push({ id: node.id, data: { position: [pose.x, node.position[1], pose.z] } })
+    const y = hangs ? hangingHeight(size, sizeOf(node)[1]) : node.position[1]
+    patches.push({ id: node.id, data: { position: [pose.x, y, pose.z] } })
   }
   return patches
 }

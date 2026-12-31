@@ -5,10 +5,13 @@ import {
   ItemNode,
   initSpaceDetectionSync,
   initSpatialGridSync,
+  SiteNode,
   useScene,
 } from '@pascal-app/core'
+import { CATALOG_ITEMS } from '@pascal-app/editor/catalog'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import {
+  hangingHeight,
   moveFloorItem,
   readRoom,
   resizeRoom,
@@ -17,8 +20,17 @@ import {
   slideOpening,
   thingsOn,
 } from './geometry'
+import { isLampAsset, MOODS, moodPresentation, readLamp, readLighting, siteOf } from './lighting'
 import { buildPhotoModel, photoAsset } from './photo-model'
-import { addItem, addOpening, buildStarterRoom } from './room-edits'
+import {
+  addItem,
+  addOpening,
+  applyRoomSize,
+  buildStarterRoom,
+  resizePlaced,
+  setLamp,
+  setLighting,
+} from './room-edits'
 import { formatSize, fromDisplay, parseLength, toDisplay } from './units'
 
 const SIZE = { width: 4, length: 3, height: 2.4 }
@@ -220,4 +232,67 @@ test('lengths read as they are typed', () => {
   expect(parseLength('', 'cm')).toBeNull()
   expect(toDisplay(fromDisplay(31.5, 'in'), 'in')).toBe(31.5)
   expect(formatSize([0.5, 0.7], 'cm')).toBe('50 × 70 cm')
+})
+
+describe('light', () => {
+  const lamp = (id: string) => CATALOG_ITEMS.find((entry) => entry.id === id)!
+  const itemOf = (id: string) => useScene.getState().nodes[id as AnyNodeId] as ItemNode
+  const effectOf = (id: string) => {
+    const effect = itemOf(id).asset.interactive?.effects[0]
+    return effect?.kind === 'light' ? effect : undefined
+  }
+
+  test('of a mood is saved with the room and drawn with the same lights in each', async () => {
+    const room = await openRoom()
+    const amber = MOODS.find(({ id }) => id === 'amber')!
+    setLighting(room, { mood: amber, exposure: 1.4 })
+    expect(readLighting(siteOf(room))).toEqual({ mood: amber, exposure: 1.4 })
+    for (const mood of MOODS) {
+      const { presentation } = SiteNode.parse({
+        presentation: moodPresentation({ mood, exposure: 1 }),
+      })
+      expect(presentation?.lighting?.lights).toHaveLength(2)
+    }
+  })
+
+  test('comes on with a new lamp, and follows its glow, range and size', async () => {
+    const room = await openRoom()
+    expect(isLampAsset(lamp('cactus'))).toBe(false)
+    const id = addItem(lamp('floor-lamp'), room, undefined)
+    const before = effectOf(id)!
+    setLamp(itemOf(id), { on: true, brightness: 1, reach: 6, colour: '#ff0000' })
+    const after = effectOf(id)!
+    expect(after.intensityRange[1]).toBeGreaterThan(before.intensityRange[1])
+    expect([after.distance, after.color]).toEqual([6, '#ff0000'])
+    resizePlaced(room, itemOf(id), [0.7, 0.93, 0.69])
+    expect(effectOf(id)!.offset[1]).toBeCloseTo(after.offset[1] / 2)
+    setLamp(itemOf(id), { ...readLamp(itemOf(id))!, on: false })
+    expect(effectOf(id)).toBeUndefined()
+    expect(readLamp(itemOf(id))).toMatchObject({ on: false, reach: 6 })
+    // The effect a scene stores is one Pascal reads.
+    expect(ItemNode.parse(itemOf(id)).metadata).toEqual(itemOf(id).metadata)
+  })
+
+  test('from a slider is one step of undo, however far it went', async () => {
+    const room = await openRoom()
+    const id = addItem(lamp('table-lamp'), room, undefined)
+    const steps = () => useScene.temporal.getState().pastStates.length
+    const start = steps()
+    const set = (brightness: number, done: boolean) =>
+      setLamp(itemOf(id), { ...readLamp(itemOf(id))!, brightness }, done)
+    for (const value of [0.7, 0.8, 0.9]) set(value, false)
+    expect(steps()).toBe(start)
+    set(0.9, true)
+    expect(steps()).toBe(start + 1)
+    useScene.temporal.getState().undo()
+    expect(readLamp(itemOf(id))!.brightness).toBe(0.6)
+  })
+
+  test('hangs from the ceiling and stays there when the room gets higher', async () => {
+    const room = await openRoom()
+    const id = addItem(lamp('ceiling-lamp'), room, room.walls[0])
+    expect(itemOf(id).position[1]).toBeCloseTo(hangingHeight(room, 0.86))
+    applyRoomSize(room, { ...SIZE, height: 3 })
+    expect(itemOf(id).position[1]).toBeCloseTo(hangingHeight({ height: 3 }, 0.86))
+  })
 })

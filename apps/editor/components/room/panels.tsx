@@ -2,6 +2,7 @@
 
 import {
   getArtifactStore,
+  type ItemNode,
   MATERIAL_CATALOG,
   sha256Hex,
   toLibraryMaterialRef,
@@ -17,21 +18,37 @@ import {
   type LucideIcon,
   PanelTop,
   RectangleHorizontal,
+  SlidersHorizontal,
   Sofa,
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { ROOM_LIMITS, type Room, type RoomSize, type RoomWall } from '@/lib/room/geometry'
 import {
-  placedThings,
-  ROOM_LIMITS,
-  type Room,
-  type RoomSize,
-  type RoomWall,
-} from '@/lib/room/geometry'
+  EXPOSURE,
+  isLampAsset,
+  LAMP_REACH,
+  type Lamp,
+  MOODS,
+  moodSwatch,
+  NEW_LAMP,
+  type RoomLighting,
+  readLamp,
+  readLighting,
+} from '@/lib/room/lighting'
 import { openPhoto, type Photo, photoBox, preparePhoto } from '@/lib/room/photo-image'
 import { buildPhotoModel, FLAT_DEPTH, type PhotoKind, photoAsset } from '@/lib/room/photo-model'
-import { addItem, addOpening, applyRoomSize, paintFloor, paintWalls } from '@/lib/room/room-edits'
+import {
+  addItem,
+  addOpening,
+  applyRoomSize,
+  paintFloor,
+  paintWalls,
+  setLamp,
+  setLighting,
+} from '@/lib/room/room-edits'
 import { formatArea, formatSize, type LengthUnit, toDisplay } from '@/lib/room/units'
-import { type CardColour, LengthCard, Segments } from './controls'
+import { type CardColour, Fold, LengthCard, Segments, Slider, Switch } from './controls'
+import type { StageView } from './stage'
 
 type PanelProps = {
   room: Room
@@ -46,36 +63,50 @@ export function RoomPanel({
   room,
   unit,
   onUnitChange,
-  facingWall,
-  onAdded,
-  onMessage,
-}: PanelProps & { onUnitChange: (unit: LengthUnit) => void }) {
-  const things = useScene(
-    (state) => placedThings(state.nodes, room).filter((n) => n.type === 'item').length,
-  )
+  onLook,
+  fullEditor,
+}: {
+  room: Room
+  unit: LengthUnit
+  onUnitChange: (unit: LengthUnit) => void
+  onLook: (from: StageView) => void
+  fullEditor: string
+}) {
+  const zone = useScene((state) => (room.zoneId ? state.nodes[room.zoneId] : undefined))
+  const site = useScene((state) => (room.siteId ? state.nodes[room.siteId] : undefined))
   const { width, length, height } = room
   const resize = (change: Partial<RoomSize>) =>
     applyRoomSize(room, { width, length, height, ...change })
-  const add = (kind: 'door' | 'window') => {
-    const wall = facingWall()
-    const id = wall && addOpening(kind, room, wall)
-    if (id) onAdded(id)
-    else
-      onMessage(`There is no space for a ${kind} on this wall. Turn the room to use another one.`)
-  }
+  const walls = zone?.type === 'zone' ? zone.wallMaterial : undefined
+  const floor = zone?.type === 'zone' ? zone.floor?.finish : undefined
+  const floorKind = FLOORS.find(({ ref }) => ref === floor)
   return (
     <>
-      <Segments
-        label="Units"
-        onChange={onUnitChange}
-        options={[
-          { value: 'cm', label: 'Centimetres' },
-          { value: 'in', label: 'Inches' },
-        ]}
-        value={unit}
-      />
-      <section className="group">
-        <h3>Inside measurements</h3>
+      {site && <LightingSettings lighting={readLighting(site)} room={room} />}
+      <Fold label="Camera">
+        <div className="row">
+          {LOOKS.map(({ value, label }) => (
+            <button
+              className="button light small"
+              key={value}
+              onClick={() => onLook(value)}
+              type="button"
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </Fold>
+      <Fold label="Size" value={formatSize([width, length], unit)}>
+        <Segments
+          label="Units"
+          onChange={onUnitChange}
+          options={[
+            { value: 'cm', label: 'cm' },
+            { value: 'in', label: 'inches' },
+          ]}
+          value={unit}
+        />
         <div className="stats">
           <LengthCard
             colour="yellow"
@@ -109,35 +140,212 @@ export function RoomPanel({
           />
           <div className="stat green">
             <span>Floor</span>
-            <span className="stat-value" style={{ minHeight: 44, alignItems: 'center' }}>
-              {formatArea(width * length, unit)}
-            </span>
+            <span className="stat-value stat-read">{formatArea(width * length, unit)}</span>
           </div>
         </div>
         <p className="note">
           {room.rectangular
-            ? `Measure from wall to wall. ${things} ${things === 1 ? 'thing is' : 'things are'} in this room.`
+            ? 'Measured inside, from wall to wall.'
             : 'This room has a custom shape, so change its walls in the full editor.'}
         </p>
-      </section>
-      <section className="group">
-        <h3>Doors and windows</h3>
-        <div className="row">
-          <button className="button light" onClick={() => add('door')} type="button">
-            <DoorOpen aria-hidden size={20} /> Door
-          </button>
-          <button className="button light" onClick={() => add('window')} type="button">
-            <PanelTop aria-hidden size={20} /> Window
-          </button>
-        </div>
-        <p className="note">
-          They go on the wall facing you. Then tap one to size it or slide it along.
-        </p>
-      </section>
+      </Fold>
+      <Fold
+        label="Walls"
+        swatch={hexOf(walls) ?? '#ffffff'}
+        value={WALL_COLOURS.find(([, colour]) => colour === walls)?.[0]}
+      >
+        <Swatches
+          options={WALL_COLOURS.map(([label, colour]) => ({ label, value: colour, colour }))}
+          onPick={(colour) => paintWalls(room, colour)}
+          value={walls}
+        />
+        <OwnColour
+          colour={WALL_COLOURS.every(([, colour]) => colour !== walls) ? hexOf(walls) : null}
+          onPick={(colour) => paintWalls(room, colour)}
+        />
+      </Fold>
+      <Fold
+        label="Floor"
+        swatch={floorKind?.material.previewColor ?? hexOf(floor) ?? '#ffffff'}
+        value={floorKind?.label}
+      >
+        <Swatches
+          options={FLOORS.map(({ ref, label, material }) => ({
+            label,
+            value: ref,
+            colour: material.previewColor ?? '#ffffff',
+            picture: resolveCdnUrl(material.previewThumbnailUrl) ?? undefined,
+          }))}
+          onPick={(ref) => paintFloor(room, ref)}
+          value={floor}
+        />
+        <OwnColour colour={hexOf(floor)} onPick={(colour) => paintFloor(room, colour)} />
+      </Fold>
+      <Fold label="More tools">
+        {/* A full page load: the two editors keep the scene in the same place. */}
+        <a className="button light" href={fullEditor}>
+          <SlidersHorizontal aria-hidden size={20} /> Pascal’s full editor
+        </a>
+        <p className="note">It has every building tool, and works best with a mouse.</p>
+      </Fold>
     </>
   )
 }
 
+const LOOKS: readonly { value: StageView; label: string }[] = [
+  { value: 'corner', label: 'Corner' },
+  { value: 'front', label: 'Front' },
+  { value: 'above', label: 'Above' },
+]
+
+function LightingSettings({ room, lighting }: { room: Room; lighting: RoomLighting }) {
+  const { mood, exposure } = lighting
+  return (
+    <>
+      <Fold label="Lighting" swatch={moodSwatch(mood)} value={mood.label}>
+        <div className="moods">
+          {MOODS.map((option) => (
+            <button
+              aria-pressed={option.id === mood.id}
+              key={option.id}
+              onClick={() => setLighting(room, { mood: option, exposure })}
+              type="button"
+            >
+              <i aria-hidden style={{ background: moodSwatch(option) }} />
+              {option.label}
+            </button>
+          ))}
+        </div>
+      </Fold>
+      <Slider
+        label="Brightness"
+        max={EXPOSURE.max}
+        min={EXPOSURE.min}
+        onChange={(value, done) => setLighting(room, { mood, exposure: value }, done)}
+        shown={`${Math.round(exposure * 100)}%`}
+        step={0.05}
+        value={exposure}
+      />
+    </>
+  )
+}
+
+const LAMP_COLOURS = [
+  ['Warm', '#ffc98a'],
+  ['Amber', '#ff9d3c'],
+  ['Soft white', '#fff1dc'],
+  ['Daylight', '#ffffff'],
+  ['Red', '#ff4a55'],
+  ['Pink', '#ff6fb5'],
+  ['Violet', '#a566ff'],
+  ['Blue', '#4b8dff'],
+  ['Cyan', '#54e0ff'],
+  ['Green', '#5cf08c'],
+] as const
+
+export function LampSettings({ item }: { item: ItemNode }) {
+  const lamp = readLamp(item)
+  const { on, brightness, reach, colour } = lamp ?? { ...NEW_LAMP, on: false }
+  const change = (next: Partial<Lamp>, done?: boolean) =>
+    setLamp(item, { on, brightness, reach, colour, ...next }, done)
+  return (
+    <section className="group">
+      <Switch
+        label={isLampAsset(item.asset) ? 'Light on' : 'Gives off light'}
+        on={on}
+        onChange={(next) => change({ on: next })}
+      />
+      {on && (
+        <>
+          <Slider
+            label="Glow"
+            max={1}
+            min={0.05}
+            onChange={(value, done) => change({ brightness: value }, done)}
+            shown={`${Math.round(brightness * 100)}%`}
+            step={0.05}
+            value={brightness}
+          />
+          <Slider
+            label="Range"
+            max={LAMP_REACH.max}
+            min={LAMP_REACH.min}
+            onChange={(value, done) => change({ reach: value }, done)}
+            shown={`${reach.toFixed(1)} m`}
+            step={0.1}
+            value={reach}
+          />
+          <Swatches
+            options={LAMP_COLOURS.map(([label, value]) => ({ label, value, colour: value }))}
+            onPick={(value) => change({ colour: value })}
+            value={colour}
+          />
+          <OwnColour
+            colour={LAMP_COLOURS.every(([, value]) => value !== colour) ? colour : null}
+            onPick={(value) => change({ colour: value })}
+          />
+        </>
+      )}
+    </section>
+  )
+}
+
+const ADD_TABS = [
+  { value: 'furniture', label: 'Furniture' },
+  { value: 'lights', label: 'Lights' },
+  { value: 'photo', label: 'Photo' },
+  { value: 'openings', label: 'Doors' },
+] as const
+export type AddTab = (typeof ADD_TABS)[number]['value']
+
+export function AddPanel({
+  tab,
+  onTab,
+  ...props
+}: PanelProps & { tab: AddTab; onTab: (tab: AddTab) => void }) {
+  return (
+    <>
+      <Segments label="What to add" onChange={onTab} options={ADD_TABS} value={tab} />
+      {tab === 'furniture' && <FurniturePanel {...props} />}
+      {tab === 'lights' && (
+        <>
+          <Cards {...props} items={LAMPS} />
+          <p className="note">
+            Anything else can glow too, like a neon sign from a photo: tap it in the room and switch
+            on “Gives off light”.
+          </p>
+        </>
+      )}
+      {tab === 'photo' && <PhotoPanel {...props} />}
+      {tab === 'openings' && <OpeningsPanel {...props} />}
+    </>
+  )
+}
+
+function OpeningsPanel({ room, facingWall, onAdded, onMessage }: PanelProps) {
+  const add = (kind: 'door' | 'window') => {
+    const wall = facingWall()
+    const id = wall && addOpening(kind, room, wall)
+    if (id) onAdded(id)
+    else
+      onMessage(`There is no space for a ${kind} on this wall. Turn the room to use another one.`)
+  }
+  return (
+    <>
+      <div className="stats">
+        <button className="tile sky" onClick={() => add('door')} type="button">
+          <DoorOpen aria-hidden size={24} /> Door
+        </button>
+        <button className="tile yellow" onClick={() => add('window')} type="button">
+          <PanelTop aria-hidden size={24} /> Window
+        </button>
+      </div>
+      <p className="note">They go on the wall facing you. Then drag one to slide it along.</p>
+    </>
+  )
+}
+
+const LAMPS = CATALOG_ITEMS.filter(isLampAsset)
 const CATALOG = CATALOG_ITEMS.filter(
   (item) =>
     !item.tool && item.category !== 'outdoor' && (!item.attachTo || item.attachTo === 'wall-side'),
@@ -149,7 +357,7 @@ const CATALOG_TABS = [
   { value: 'appliance', label: 'Tech' },
 ] as const
 
-export function FurniturePanel({ room, unit, facingWall, onAdded }: PanelProps) {
+function FurniturePanel(props: PanelProps) {
   const [tab, setTab] = useState<(typeof CATALOG_TABS)[number]['value']>('furniture')
   const [search, setSearch] = useState('')
   const wanted = search.trim().toLowerCase()
@@ -158,8 +366,6 @@ export function FurniturePanel({ room, unit, facingWall, onAdded }: PanelProps) 
       ? item.name.toLowerCase().includes(wanted) || item.tags?.some((tag) => tag.includes(wanted))
       : item.category === tab,
   )
-  const add = ({ tool: _tool, ...asset }: CatalogItem) =>
-    onAdded(addItem(asset, room, facingWall()))
   return (
     <>
       <input
@@ -176,17 +382,31 @@ export function FurniturePanel({ room, unit, facingWall, onAdded }: PanelProps) 
       {items.length === 0 ? (
         <p className="note">Nothing by that name. You can add your own from a photo.</p>
       ) : (
-        <div className="cards">
-          {items.map((item) => (
-            <button className="card" key={item.id} onClick={() => add(item)} type="button">
-              <img alt="" loading="lazy" src={item.thumbnail} />
-              <strong>{item.name}</strong>
-              <span>{formatSize(item.dimensions ?? [1, 1, 1], unit)}</span>
-            </button>
-          ))}
-        </div>
+        <Cards {...props} items={items} />
       )}
     </>
+  )
+}
+
+function Cards({
+  items,
+  room,
+  unit,
+  facingWall,
+  onAdded,
+}: PanelProps & { items: readonly CatalogItem[] }) {
+  const add = ({ tool: _tool, ...asset }: CatalogItem) =>
+    onAdded(addItem(asset, room, facingWall()))
+  return (
+    <div className="cards">
+      {items.map((item) => (
+        <button className="card" key={item.id} onClick={() => add(item)} type="button">
+          <img alt="" loading="lazy" src={item.thumbnail} />
+          <strong>{item.name}</strong>
+          <span>{formatSize(item.dimensions ?? [1, 1, 1], unit)}</span>
+        </button>
+      ))}
+    </div>
   )
 }
 
@@ -205,7 +425,7 @@ const PHOTO_KINDS: readonly {
 type TypedSize = { width: number | null; height: number | null; depth: number | null }
 const NO_SIZE: TypedSize = { width: null, height: null, depth: null }
 
-export function PhotoPanel({ room, unit, facingWall, onAdded, onMessage }: PanelProps) {
+function PhotoPanel({ room, unit, facingWall, onAdded, onMessage }: PanelProps) {
   const [photo, setPhoto] = useState<Photo | null>(null)
   const [kind, setKind] = useState<PhotoKind>('furniture')
   const [name, setName] = useState('')
@@ -434,58 +654,33 @@ const FLOORS = [
 const hexOf = (finish: unknown) =>
   typeof finish === 'string' && finish.startsWith('#') ? finish : null
 
-export function PaintPanel({ room }: Pick<PanelProps, 'room'>) {
-  const zone = useScene((state) => (room.zoneId ? state.nodes[room.zoneId] : undefined))
-  if (zone?.type !== 'zone') return null
-  const ownColour = WALL_COLOURS.every(([, colour]) => colour !== zone.wallMaterial)
+function Swatches<T extends string>({
+  options,
+  value,
+  onPick,
+}: {
+  options: readonly { label: string; value: T; colour: string; picture?: string }[]
+  value: unknown
+  onPick: (value: T) => void
+}) {
   return (
-    <>
-      <section className="group">
-        <h3>Walls</h3>
-        <div className="swatches">
-          {WALL_COLOURS.map(([label, colour]) => (
-            <button
-              aria-label={label}
-              aria-pressed={zone.wallMaterial === colour}
-              className="swatch"
-              key={colour}
-              onClick={() => paintWalls(room, colour)}
-              style={{ backgroundColor: colour }}
-              title={label}
-              type="button"
-            />
-          ))}
-        </div>
-        <OwnColour
-          colour={ownColour ? hexOf(zone.wallMaterial) : null}
-          onPick={(colour) => paintWalls(room, colour)}
+    <div className="swatches">
+      {options.map((option) => (
+        <button
+          aria-label={option.label}
+          aria-pressed={option.value === value}
+          className="swatch"
+          key={option.value}
+          onClick={() => onPick(option.value)}
+          style={{
+            backgroundColor: option.colour,
+            backgroundImage: option.picture && `url("${option.picture}")`,
+          }}
+          title={option.label}
+          type="button"
         />
-      </section>
-      <section className="group">
-        <h3>Floor</h3>
-        <div className="swatches">
-          {FLOORS.map(({ ref, label, material }) => (
-            <button
-              aria-label={label}
-              aria-pressed={zone.floor?.finish === ref}
-              className="swatch"
-              key={ref}
-              onClick={() => paintFloor(room, ref)}
-              style={{
-                backgroundColor: material.previewColor,
-                backgroundImage: `url("${resolveCdnUrl(material.previewThumbnailUrl) ?? ''}")`,
-              }}
-              title={label}
-              type="button"
-            />
-          ))}
-        </div>
-        <OwnColour
-          colour={hexOf(zone.floor?.finish)}
-          onPick={(colour) => paintFloor(room, colour)}
-        />
-      </section>
-    </>
+      ))}
+    </div>
   )
 }
 
