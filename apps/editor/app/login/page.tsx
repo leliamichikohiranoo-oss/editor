@@ -1,12 +1,12 @@
 import type { Metadata } from 'next'
 import { headers } from 'next/headers'
-import { AppCard } from '@/components/app-shell'
 import { resolvePublicUrl } from '@/lib/public-url'
 import { safeNextPath } from '@/lib/safe-next-path'
 import { LoginForm } from './login-form'
+import '@/components/room/room.css'
 
 export const dynamic = 'force-dynamic'
-export const metadata: Metadata = { title: 'Sign in · Pascal' }
+export const metadata: Metadata = { title: 'Sign in' }
 
 export default async function LoginPage({
   searchParams,
@@ -18,12 +18,11 @@ export default async function LoginPage({
     new Request('http://localhost/login', { headers: await headers() }),
   )
   return (
-    <AppCard>
-      <h1 className="mt-6 font-semibold text-lg">Sign in to this editor</h1>
-      <p className="mt-1 text-muted-foreground text-sm">
-        Enter the admin password set for this instance.
-      </p>
-      <LoginForm next={safeNextPath(next, origin)} />
-    </AppCard>
+    <div className="room-ui room-centre">
+      <main className="glass room-form">
+        <h1>Welcome back</h1>
+        <LoginForm next={safeNextPath(next, origin)} />
+      </main>
+    </div>
   )
 }

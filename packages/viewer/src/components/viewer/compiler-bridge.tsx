@@ -103,6 +103,23 @@ import { documentMatrix, liveFrameNodes, shownIds } from '../../lib/element-grou
 
 export { canCompileNode, ownsCompiledNode, rendersCompiled } from '../../lib/compiler-ownership'
 
+/**
+ * Whether a node and what it stands in are shown. A hidden site hides its own ground and lot line,
+ * never what stands on it; a level's visibility is the storey's, applied apart.
+ */
+export function shownUnderParents(node: AnyNode): boolean {
+  let visible = node.visible !== false
+  let id = node.parentId
+  while (id) {
+    const parent = shownNode(id)
+    if (!parent) break
+    if (parent.type !== 'level' && parent.type !== 'site' && getDrawnNode(parent).visible === false)
+      visible = false
+    id = parent.parentId
+  }
+  return visible
+}
+
 /** The island supplies registry/material policy; the engine owns document compilation and GPU state. */
 export function CompilerBridge({
   engine,
@@ -560,15 +577,7 @@ export function CompilerBridge({
           result: ReturnType<typeof build>,
           nativeSlice?: (typeof slices)[number],
         ) => {
-          let nodeVisible = node.visible !== false
-          let visibleParent = node.parentId
-          while (visibleParent) {
-            const parent = shownNode(visibleParent)
-            if (!parent) break
-            if (parent.type !== 'level' && getDrawnNode(parent).visible === false)
-              nodeVisible = false
-            visibleParent = parent.parentId
-          }
+          const nodeVisible = shownUnderParents(node)
           const state = useViewer.getState()
           const slots = new Map(result.materialSlots.map((slot) => [slot.slotId, slot]))
           const baseStoreyId = findLevelAncestorId(node.id, liveFrameNodes()) ?? ''

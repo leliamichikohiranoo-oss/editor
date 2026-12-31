@@ -553,6 +553,8 @@ interface ViewerProps {
    * 180-frame cap in ~3.6s — shorter than a cold item-model download).
    */
   sceneReadyMaxWaitMs?: number
+  /** Pixel-ratio cap in place of the quality tier's own, for a host whose scenes stay small. */
+  maxPixelRatio?: number
   /** An opaque loading screen covers the canvas while the initial document compiles. */
   deferInitialDraw?: boolean
   /**
@@ -616,6 +618,7 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
     useBvh = true,
     zoneOverlays,
     renderContext = 'editor',
+    maxPixelRatio,
     deferInitialDraw,
     transparent,
     defaultRender,
@@ -794,7 +797,7 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
     (qualityChoice === 'auto' || qualityChoice === 'high') &&
     typeof window !== 'undefined' &&
     window.matchMedia?.('(pointer: fine)').matches
-  const maxDpr = MAX_DPR[renderQuality]
+  const maxDpr = maxPixelRatio ?? MAX_DPR[renderQuality]
   const showGpuFallback = rendererInitFailed
   // When we can't mount the GPU canvas, the SceneReadyTracker never mounts and
   // the host editor would otherwise wait on its scene-readiness timeout. Signal

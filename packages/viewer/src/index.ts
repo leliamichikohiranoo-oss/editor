@@ -90,6 +90,7 @@ export {
   SelectionCallout,
   type SelectionCalloutProps,
 } from './components/viewer/selection-callout'
+export { OutlinerSync } from './components/viewer/selection-manager'
 export { SiteSurfaceScope } from './components/viewer/site-surface-scope'
 export { applyWalkthroughCameraClipping } from './components/viewer/viewer-camera'
 export { useViewerEngine, ViewerIsland } from './components/viewer/viewer-island'

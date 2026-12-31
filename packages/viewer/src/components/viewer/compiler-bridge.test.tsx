@@ -1,14 +1,17 @@
 import { expect, spyOn, test } from 'bun:test'
 import {
   type AnyNodeDefinition,
+  BuildingNode,
   ClassElementNode,
   ElementNode,
   emitter,
   FREE_ELEMENT_CLASSES,
   loadPlugin,
   nodeRegistry,
+  SiteNode,
   sceneRegistry,
   useScene,
+  WallNode,
 } from '@pascal-app/core'
 import { act, create } from '@react-three/test-renderer'
 import { BoxGeometry, Group, MeshStandardMaterial, Vector3 } from 'three'
@@ -19,7 +22,7 @@ import { sanitizeOutlineObjects } from '../../lib/merged-outline-node'
 import { requestShadowUpdate } from '../../lib/shadow-cache'
 import useViewer from '../../store/use-viewer'
 import { NodeChildren } from '../renderers/node-children'
-import { CompilerBridge } from './compiler-bridge'
+import { CompilerBridge, shownUnderParents } from './compiler-bridge'
 import { SceneReadyTracker } from './index'
 import { OutlinerSync } from './selection-manager'
 import { ViewerEngineContext } from './viewer-island'
@@ -53,6 +56,23 @@ function engineFixture() {
   }
   return { engine: engine as unknown as ViewerEngine, invalidations: () => invalidations }
 }
+
+test('a hidden site hides its own ground, not what stands on it; a hidden building hides both', () => {
+  const previous = useScene.getState()
+  const site = SiteNode.parse({ visible: false })
+  const building = BuildingNode.parse({ parentId: site.id })
+  const wall = WallNode.parse({ parentId: building.id, start: [0, 0], end: [3, 0] })
+  site.children = [building.id]
+  try {
+    const nodes = { [site.id]: site, [building.id]: building, [wall.id]: wall }
+    useScene.setState({ nodes })
+    expect(shownUnderParents(wall)).toBe(true)
+    useScene.setState({ nodes: { ...nodes, [building.id]: { ...building, visible: false } } })
+    expect(shownUnderParents(wall)).toBe(false)
+  } finally {
+    useScene.setState(previous)
+  }
+})
 
 test('zero-part roots keep registration, events, outlines, child parent lookup and readiness', async () => {
   const restoreRegistry = nodeRegistry._snapshot()
